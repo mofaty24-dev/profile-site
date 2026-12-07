@@ -21,7 +21,7 @@ from portfolio_assistant import talk_with_assistant_async
 from portfolio_assistant.assistant import get_store
 from portfolio_assistant.config import get_settings
 from portfolio_assistant.notify import Notifier, format_alert
-from portfolio_assistant.pending import get_pending_store
+from portfolio_assistant.pending import get_pending_store, list_alerts
 
 
 class Turn(BaseModel):
@@ -100,6 +100,7 @@ def create_app() -> FastAPI:
             "state": store.name,
             "state_persistent": store.persistent,
             "reminders_configured": bool(settings.reminder_key),
+            "email_configured": settings.email_configured,
         }
 
     @app.post("/api/chat", response_model=ChatResponse)
@@ -147,6 +148,12 @@ def create_app() -> FastAPI:
             "reminder_after_minutes": settings.reminder_after_minutes,
             "pending": pending,
         }
+
+    @app.get("/api/alerts")
+    async def recent_alerts(request: Request) -> dict[str, Any]:
+        _check_reminder_key(request)
+        items = await list_alerts(limit=50)
+        return {"count": len(items), "alerts": items}
 
     @app.post("/api/reminders")
     async def act_on_reminder(request: Request, action: ReminderAction) -> dict[str, Any]:

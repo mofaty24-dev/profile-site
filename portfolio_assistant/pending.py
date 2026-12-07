@@ -19,6 +19,8 @@ import uuid
 from typing import Any, Protocol
 
 PENDING_HASH = "pa:pending"
+ALERTS_LIST = "pa:alerts"
+ALERTS_KEEP = 300
 PENDING_TTL = 60 * 60 * 24 * 30  # a month is plenty to answer an enquiry
 
 
@@ -158,6 +160,47 @@ def configure_pending_store(store: PendingStore) -> None:
     global _PENDING, _PENDING_KEY
     _PENDING = store
     _PENDING_KEY = None
+
+
+async def record_alert(alert: dict[str, Any]) -> None:
+    """Keep every alert that was raised, so nothing is only on a phone. Never raises."""
+    try:
+        store = get_pending_store()
+        payload = json.dumps(alert, ensure_ascii=False)
+        if isinstance(store, RedisPending):
+            await store._pipeline(
+                [
+                    ["LPUSH", ALERTS_LIST, payload],
+                    ["LTRIM", ALERTS_LIST, 0, ALERTS_KEEP - 1],
+                    ["EXPIRE", ALERTS_LIST, PENDING_TTL],
+                ]
+            )
+        else:  # memory backend, for local runs and tests
+            memory = getattr(store, "_alerts", None)
+            if memory is None:
+                memory = []
+                setattr(store, "_alerts", memory)
+            memory.insert(0, alert)
+            del memory[ALERTS_KEEP:]
+    except Exception:
+        import logging
+
+        logging.getLogger("portfolio_assistant").warning("could not archive alert", exc_info=True)
+
+
+async def list_alerts(limit: int = 50) -> list[dict[str, Any]]:
+    """Newest alerts first."""
+    store = get_pending_store()
+    if isinstance(store, RedisPending):
+        raw = await store._command("LRANGE", ALERTS_LIST, 0, max(0, limit - 1)) or []
+        items = []
+        for entry in raw:
+            try:
+                items.append(json.loads(entry))
+            except (TypeError, ValueError):
+                continue
+        return items
+    return list(getattr(store, "_alerts", []))[:limit]
 
 
 async def record_enquiry(
