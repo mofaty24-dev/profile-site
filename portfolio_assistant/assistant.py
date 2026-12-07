@@ -168,7 +168,7 @@ async def _talk(
 
     if verdict.category == "sensitive":
         # Private data never reaches the model: fixed withholding answer + alert.
-        await notifier.send(
+        record = await notifier.send(
             format_alert(
                 kind="sensitive",
                 visitor_message=text,
@@ -178,7 +178,13 @@ async def _talk(
             category="sensitive",
             meta={"session_id": session_id, "source": "guardrail"},
         )
-        reply = SAFE_REFUSALS["sensitive"]
+        delivered = bool(record.get("delivered")) or record.get("error") == "duplicate"
+        reply = (
+            "I can't share personal or private details, but I've passed your question to Mohamed and he "
+            "answers those himself."
+            if delivered
+            else SAFE_REFUSALS["sensitive"]
+        )
         await remember(reply)
         return reply
 
