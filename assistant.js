@@ -35,14 +35,14 @@
     ".pa-panel{background:#070d09;border:1px solid #1d3a2b;border-radius:16px;display:flex;flex-direction:column;overflow:hidden}",
     ".pa-float{position:fixed;right:20px;bottom:20px;width:min(380px,calc(100vw - 32px));height:min(520px,calc(100vh - 40px));display:none;box-shadow:0 20px 60px rgba(0,0,0,.6);z-index:61}",
     ".pa-float.open{display:flex}",
-    ".pa-inline{width:100%;min-height:560px;height:100%}",
+    ".pa-inline{width:100%;height:560px}",
     ".pa-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid #14251b;gap:12px}",
     ".pa-title{font-size:14.5px;font-weight:600;color:#e8f5ee;margin:0}",
     ".pa-sub{font-size:11px;color:#7f9a8c;margin:2px 0 0}",
     ".pa-close{background:none;border:0;color:#7f9a8c;font-size:18px;cursor:pointer;line-height:1;padding:4px}",
     ".pa-close:hover{color:#e8f5ee}",
     ".pa-log{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:10px}",
-    ".pa-inline .pa-log{min-height:360px}",
+    ".pa-inline .pa-log{min-height:0}",
     ".pa-msg{max-width:85%;padding:10px 13px;border-radius:12px;font-size:13.5px;line-height:1.55;white-space:pre-wrap;word-wrap:break-word}",
     ".pa-inline .pa-msg{max-width:78%;font-size:14px}",
     ".pa-msg.user{align-self:flex-end;background:#123524;color:#dff7e9;border:1px solid #1d5c3c}",
@@ -55,7 +55,7 @@
     ".pa-send:disabled{opacity:.5;cursor:default}",
     ".pa-note{padding:0 16px 14px;font-size:11px;color:#5f7a6c}",
     ".assistant-email{margin:14px 0 0;font-size:12.5px;color:#5f7a6c}",
-    "@media (max-width:640px){.pa-root{left:12px;right:12px;bottom:12px}.pa-toggle{width:100%;justify-content:center}.pa-float{left:12px;right:12px;bottom:12px;width:auto;height:min(72vh,520px)}.pa-inline{min-height:440px}.pa-inline .pa-log{min-height:260px}.pa-inline .pa-msg{max-width:88%}}",
+    "@media (max-width:640px){.pa-root{left:12px;right:12px;bottom:12px}.pa-toggle{width:100%;justify-content:center}.pa-float{left:12px;right:12px;bottom:12px;width:auto;height:min(72vh,520px)}.pa-inline{height:min(72vh,520px)}.pa-inline .pa-log{min-height:0}.pa-inline .pa-msg{max-width:88%}}",
     "@media (prefers-reduced-motion:no-preference){.pa-float{animation:pa-in .16s ease-out}@keyframes pa-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}}"
   ].join("\n");
 
