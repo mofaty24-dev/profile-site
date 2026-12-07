@@ -1,0 +1,7 @@
+fastapi==0.162.5          # only needed when you wrap talk_with_assistant in HTTP later
+uvicorn==0.54.0
+langchain==1.4.10
+langchain-core==1.7.7
+langchain-groq==1.1.3
+aiogram==3.31.0
+python-dotenv==1.2.1
