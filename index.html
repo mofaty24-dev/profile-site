@@ -173,7 +173,7 @@
         <h2 id="h-contact">Contact</h2>
         <div class="contact-grid">
           <div class="prose">
-            <p>Describe the project you have in mind. Your message goes straight to my inbox and I reply to the address you enter.</p>
+            <p>Describe the project you have in mind and the assistant will take it from there. Anything about work, rates or timing goes straight to me, and I reply to you directly.</p>
             <ul class="contact-links">
               <li><a class="link" href="mailto:mofaty24@gmail.com">mofaty24@gmail.com</a></li>
               <li><a class="link" href="https://github.com/mofaty24-dev" target="_blank" rel="noopener noreferrer">github.com/mofaty24-dev</a></li>
@@ -182,31 +182,11 @@
             </ul>
           </div>
 
-          <form id="contact-form" class="form" novalidate>
-            <div class="field">
-              <label for="f-name">Your name</label>
-              <input id="f-name" name="name" type="text" autocomplete="name" maxlength="120" required aria-describedby="e-name">
-              <p class="err" id="e-name"></p>
-            </div>
-            <div class="field">
-              <label for="f-email">Email address</label>
-              <input id="f-email" name="email" type="email" autocomplete="email" maxlength="200" required aria-describedby="e-email">
-              <p class="err" id="e-email"></p>
-            </div>
-            <div class="field">
-              <label for="f-message">Project details</label>
-              <textarea id="f-message" name="message" rows="6" maxlength="4000" required aria-describedby="e-message"></textarea>
-              <p class="err" id="e-message"></p>
-            </div>
-            <div class="trap" aria-hidden="true">
-              <label for="f-company">Company</label>
-              <input id="f-company" name="company" type="text" tabindex="-1" autocomplete="off">
-            </div>
-            <div class="form-row">
-              <button class="btn btn-solid" id="f-submit" type="submit">Send message</button>
-              <p class="form-status" id="f-status" role="status" aria-live="polite"></p>
-            </div>
-          </form>
+          <div class="assistant-cta">
+            <p class="assistant-cta-lead">Ask my assistant anything about my work: the projects, the stack, or how I would approach yours. It answers from this site, and it passes work enquiries straight to me.</p>
+            <button class="btn btn-solid" type="button" data-assistant-open>Ask my assistant</button>
+            <p class="assistant-cta-note">Prefer email? <a class="link" href="mailto:mofaty24@gmail.com">mofaty24@gmail.com</a></p>
+          </div>
         </div>
       </section>
 

@@ -49,6 +49,10 @@
     ".pa-send{background:#35f48a;color:#04120b;border:0;border-radius:10px;padding:0 14px;font-weight:600;font-size:13px;cursor:pointer}",
     ".pa-send:disabled{opacity:.5;cursor:default}",
     ".pa-note{padding:0 16px 12px;font-size:11px;color:#5f7a6c}",
+    ".assistant-cta{display:flex;flex-direction:column;gap:12px;align-items:flex-start}",
+    ".assistant-cta-lead{margin:0;max-width:46ch}",
+    ".assistant-cta-note{margin:0;font-size:13px;color:#7f9a8c}",
+    "@media (max-width:640px){.pa-root{left:12px;right:12px;bottom:12px}.pa-toggle{width:100%;justify-content:center}.pa-panel{left:12px;right:12px;bottom:12px;width:auto;height:min(72vh,520px)}}",
     "@media (prefers-reduced-motion:no-preference){.pa-panel{animation:pa-in .16s ease-out}@keyframes pa-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}}"
   ].join("\n");
 
@@ -149,6 +153,16 @@
   }
 
   toggle.addEventListener("click", open);
+
+  Array.prototype.forEach.call(
+    document.querySelectorAll("[data-assistant-open]"),
+    function (button) {
+      button.addEventListener("click", function (event) {
+        event.preventDefault();
+        open();
+      });
+    }
+  );
   close.addEventListener("click", shut);
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape" && panel.classList.contains("open")) shut();

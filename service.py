@@ -5,10 +5,9 @@ Vercel:     api/index.py re-exports `app` from here.
 """
 from __future__ import annotations
 
-from typing import Any
-
 import os
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
