@@ -117,7 +117,11 @@ def format_alert(
         "abuse": "Abuse",
         "general": "Escalation",
     }
-    lines = [f"[portfolio assistant] {labels.get(kind, kind)}"]
+    # A test must be unmistakable: a fake session or a message that says TEST
+    # is labelled as one at the very top, on Telegram and in the email copy.
+    is_test = session_id.strip().lower().startswith("test") or visitor_message.strip().upper().startswith("TEST")
+    heading = f"[portfolio assistant] {labels.get(kind, kind)}"
+    lines = [f"TEST - {heading}" if is_test else heading]
     if summary:
         lines.append(f"Why: {summary}")
     if contact:
