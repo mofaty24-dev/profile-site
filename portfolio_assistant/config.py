@@ -22,6 +22,11 @@ class Settings:
     groq_api_key: str
     groq_model: str
     groq_api_base: str
+    gemini_api_key: str
+    gemini_model: str
+    openrouter_api_key: str
+    openrouter_model: str
+    openrouter_base: str
     telegram_bot_token: str
     telegram_chat_id: str
     telegram_api_base: str
@@ -35,7 +40,19 @@ class Settings:
 
     @property
     def llm_configured(self) -> bool:
-        return bool(self.groq_api_key)
+        return bool(self.groq_api_key or self.gemini_api_key or self.openrouter_api_key)
+
+    @property
+    def chain(self) -> tuple[str, ...]:
+        """Providers in the order the model falls back through them."""
+        names = []
+        if self.groq_api_key:
+            names.append(f"groq:{self.groq_model}")
+        if self.gemini_api_key:
+            names.append(f"gemini:{self.gemini_model}")
+        if self.openrouter_api_key:
+            names.append(f"openrouter:{self.openrouter_model}")
+        return tuple(names)
 
     @property
     def telegram_configured(self) -> bool:
@@ -48,6 +65,11 @@ def get_settings() -> Settings:
         groq_api_key=_env("GROQ_API_KEY"),
         groq_model=_env("GROQ_MODEL", "openai/gpt-oss-120b"),
         groq_api_base=_env("GROQ_API_BASE"),
+        gemini_api_key=_env("GEMINI_API_KEY"),
+        gemini_model=_env("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+        openrouter_api_key=_env("OPENROUTER_API_KEY"),
+        openrouter_model=_env("OPENROUTER_MODEL", "deepseek/deepseek-chat-v3-0324:free"),
+        openrouter_base=_env("OPENROUTER_BASE", "https://openrouter.ai/api/v1"),
         telegram_bot_token=_env("TELEGRAM_BOT_TOKEN"),
         telegram_chat_id=_env("TELEGRAM_CHAT_ID"),
         telegram_api_base=_env("TELEGRAM_API_BASE"),
