@@ -1,7 +1,7 @@
-/* Portfolio assistant widget.
- * Talks to the FastAPI endpoint at /api/chat. Keeps the conversation in the
- * page (and in sessionStorage) so it survives a reload, and sends the last few
- * turns with each request so the server stays stateless.
+/* Portfolio assistant.
+ * One conversation, two mounts: a big inline panel in the Contact section and
+ * a floating pill for the rest of the page. Both talk to /api/chat and share
+ * the same history, so scrolling between them never loses the thread.
  */
 (function () {
   "use strict";
@@ -28,73 +28,92 @@
 
   var css = [
     ".pa-root{position:fixed;right:20px;bottom:20px;z-index:60;font-family:'IBM Plex Sans',system-ui,sans-serif}",
+    ".pa-root.pa-hidden{display:none}",
     ".pa-toggle{display:flex;align-items:center;gap:8px;background:#040705;color:#e8f5ee;border:1px solid #1d3a2b;border-radius:999px;padding:12px 18px;font-size:14px;cursor:pointer;box-shadow:0 8px 30px rgba(0,0,0,.45)}",
     ".pa-toggle:hover{border-color:#35f48a}",
     ".pa-dot{width:8px;height:8px;border-radius:50%;background:#35f48a;box-shadow:0 0 10px #35f48a}",
-    ".pa-panel{position:fixed;right:20px;bottom:20px;width:min(380px,calc(100vw - 32px));height:min(520px,calc(100vh - 40px));background:#070d09;border:1px solid #1d3a2b;border-radius:16px;display:none;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.6);z-index:61}",
-    ".pa-panel.open{display:flex}",
-    ".pa-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #14251b}",
-    ".pa-title{font-size:14px;font-weight:600;color:#e8f5ee;margin:0}",
+    ".pa-panel{background:#070d09;border:1px solid #1d3a2b;border-radius:16px;display:flex;flex-direction:column;overflow:hidden}",
+    ".pa-float{position:fixed;right:20px;bottom:20px;width:min(380px,calc(100vw - 32px));height:min(520px,calc(100vh - 40px));display:none;box-shadow:0 20px 60px rgba(0,0,0,.6);z-index:61}",
+    ".pa-float.open{display:flex}",
+    ".pa-inline{width:100%;min-height:560px;height:100%}",
+    ".pa-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid #14251b;gap:12px}",
+    ".pa-title{font-size:14.5px;font-weight:600;color:#e8f5ee;margin:0}",
     ".pa-sub{font-size:11px;color:#7f9a8c;margin:2px 0 0}",
     ".pa-close{background:none;border:0;color:#7f9a8c;font-size:18px;cursor:pointer;line-height:1;padding:4px}",
     ".pa-close:hover{color:#e8f5ee}",
-    ".pa-log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px}",
-    ".pa-msg{max-width:85%;padding:10px 12px;border-radius:12px;font-size:13.5px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word}",
+    ".pa-log{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:10px}",
+    ".pa-inline .pa-log{min-height:360px}",
+    ".pa-msg{max-width:85%;padding:10px 13px;border-radius:12px;font-size:13.5px;line-height:1.55;white-space:pre-wrap;word-wrap:break-word}",
+    ".pa-inline .pa-msg{max-width:78%;font-size:14px}",
     ".pa-msg.user{align-self:flex-end;background:#123524;color:#dff7e9;border:1px solid #1d5c3c}",
     ".pa-msg.bot{align-self:flex-start;background:#0c1712;color:#cfe6d9;border:1px solid #173024}",
     ".pa-msg.err{align-self:flex-start;background:#2a1414;color:#f3c9c9;border:1px solid #4a2020}",
-    ".pa-form{display:flex;gap:8px;padding:12px;border-top:1px solid #14251b}",
-    ".pa-input{flex:1;background:#0b1510;border:1px solid #1d3a2b;border-radius:10px;color:#e8f5ee;padding:10px 12px;font-size:13.5px;font-family:inherit}",
+    ".pa-form{display:flex;gap:8px;padding:14px;border-top:1px solid #14251b}",
+    ".pa-input{flex:1;background:#0b1510;border:1px solid #1d3a2b;border-radius:10px;color:#e8f5ee;padding:12px 13px;font-size:14px;font-family:inherit;min-width:0}",
     ".pa-input:focus{outline:none;border-color:#35f48a}",
-    ".pa-send{background:#35f48a;color:#04120b;border:0;border-radius:10px;padding:0 14px;font-weight:600;font-size:13px;cursor:pointer}",
+    ".pa-send{background:#35f48a;color:#04120b;border:0;border-radius:10px;padding:0 18px;font-weight:600;font-size:13.5px;cursor:pointer;font-family:inherit}",
     ".pa-send:disabled{opacity:.5;cursor:default}",
-    ".pa-note{padding:0 16px 12px;font-size:11px;color:#5f7a6c}",
-    ".assistant-cta{display:flex;flex-direction:column;gap:12px;align-items:flex-start}",
-    ".assistant-cta-lead{margin:0;max-width:46ch}",
-    ".assistant-cta-note{margin:0;font-size:13px;color:#7f9a8c}",
-    "@media (max-width:640px){.pa-root{left:12px;right:12px;bottom:12px}.pa-toggle{width:100%;justify-content:center}.pa-panel{left:12px;right:12px;bottom:12px;width:auto;height:min(72vh,520px)}}",
-    "@media (prefers-reduced-motion:no-preference){.pa-panel{animation:pa-in .16s ease-out}@keyframes pa-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}}"
+    ".pa-note{padding:0 16px 14px;font-size:11px;color:#5f7a6c}",
+    ".assistant-email{margin:14px 0 0;font-size:12.5px;color:#5f7a6c}",
+    "@media (max-width:640px){.pa-root{left:12px;right:12px;bottom:12px}.pa-toggle{width:100%;justify-content:center}.pa-float{left:12px;right:12px;bottom:12px;width:auto;height:min(72vh,520px)}.pa-inline{min-height:440px}.pa-inline .pa-log{min-height:260px}.pa-inline .pa-msg{max-width:88%}}",
+    "@media (prefers-reduced-motion:no-preference){.pa-float{animation:pa-in .16s ease-out}@keyframes pa-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}}"
   ].join("\n");
 
   var style = document.createElement("style");
   style.textContent = css;
   document.head.appendChild(style);
 
-  var root = document.createElement("div");
-  root.className = "pa-root";
-  root.innerHTML = [
-    '<button class="pa-toggle" type="button" id="pa-toggle" aria-expanded="false" aria-controls="pa-panel">',
-    '<span class="pa-dot" aria-hidden="true"></span> Ask about my work',
-    "</button>",
-    '<section class="pa-panel" id="pa-panel" aria-label="Portfolio assistant">',
-    "<div class=\"pa-head\"><div><p class=\"pa-title\">Mohamed's assistant</p>",
-    '<p class="pa-sub">Answers from his CV and projects</p></div>',
-    '<button class="pa-close" type="button" id="pa-close" aria-label="Close assistant">&times;</button></div>',
-    '<div class="pa-log" id="pa-log" role="log" aria-live="polite"></div>',
-    '<form class="pa-form" id="pa-form">',
-    '<input class="pa-input" id="pa-input" type="text" maxlength="1000" placeholder="Ask about projects, skills, rates" autocomplete="off" aria-label="Your question">',
-    '<button class="pa-send" id="pa-send" type="submit">Send</button>',
-    "</form>",
-    '<p class="pa-note">Work enquiries go straight to Mohamed.</p>',
-    "</section>"
-  ].join("");
-  document.body.appendChild(root);
+  function chatMarkup(variant) {
+    var closable = variant === "float";
+    return [
+      '<div class="pa-head"><div><p class="pa-title">Mohamed\'s assistant</p>',
+      '<p class="pa-sub">Answers from his CV and projects</p></div>',
+      closable
+        ? '<button class="pa-close" type="button" data-pa-close aria-label="Close assistant">&times;</button>'
+        : "",
+      "</div>",
+      '<div class="pa-log" role="log" aria-live="polite"></div>',
+      '<form class="pa-form">',
+      '<input class="pa-input" type="text" maxlength="1000" placeholder="Ask about projects, skills, or working with me" autocomplete="off" aria-label="Your question">',
+      '<button class="pa-send" type="submit">Send</button>',
+      "</form>",
+      '<p class="pa-note">Work enquiries go straight to Mohamed.</p>'
+    ].join("");
+  }
 
-  var panel = root.querySelector("#pa-panel");
-  var toggle = root.querySelector("#pa-toggle");
-  var close = root.querySelector("#pa-close");
-  var log = root.querySelector("#pa-log");
-  var form = root.querySelector("#pa-form");
-  var input = root.querySelector("#pa-input");
-  var send = root.querySelector("#pa-send");
+  var chats = []; // every mounted panel: {root, log, form, input, send}
 
-  function bubble(text, cls) {
+  function mount(rootEl, variant) {
+    rootEl.classList.add("pa-panel", variant === "float" ? "pa-float" : "pa-inline");
+    rootEl.innerHTML = chatMarkup(variant);
+    var chat = {
+      root: rootEl,
+      log: rootEl.querySelector(".pa-log"),
+      form: rootEl.querySelector(".pa-form"),
+      input: rootEl.querySelector(".pa-input"),
+      send: rootEl.querySelector(".pa-send")
+    };
+    chat.form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      ask(chat.input.value.trim());
+    });
+    chats.push(chat);
+    return chat;
+  }
+
+  function bubbleIn(chat, text, cls) {
     var el = document.createElement("div");
     el.className = "pa-msg " + cls;
     el.textContent = text;
-    log.appendChild(el);
-    log.scrollTop = log.scrollHeight;
+    chat.log.appendChild(el);
+    chat.log.scrollTop = chat.log.scrollHeight;
     return el;
+  }
+
+  function bubbleAll(text, cls) {
+    chats.forEach(function (chat) {
+      bubbleIn(chat, text, cls);
+    });
   }
 
   // Minimal markdown: **bold**, *italic*, "- " bullets and "1." numbers.
@@ -121,7 +140,6 @@
     el.innerHTML = el.innerHTML
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
-    log.scrollTop = log.scrollHeight;
   }
 
   function save() {
@@ -132,54 +150,95 @@
     }
   }
 
-  history.forEach(function (turn) {
-    bubble(turn.content, turn.role === "user" ? "user" : "bot");
-  });
-  if (!history.length) {
-    bubble("Hi. Ask me about Mohamed's projects, skills or services, or about working with him.", "bot");
-  }
+  // --- the inline panel in the Contact section -----------------------------
+  var inlineHost = document.getElementById("assistant-inline");
+  var inlineChat = inlineHost ? mount(inlineHost, "inline") : null;
 
-  function open() {
-    panel.classList.add("open");
+  // --- the floating pill for the rest of the page --------------------------
+  var root = document.createElement("div");
+  root.className = "pa-root";
+  root.innerHTML = [
+    '<button class="pa-toggle" type="button" aria-expanded="false" aria-controls="pa-panel">',
+    '<span class="pa-dot" aria-hidden="true"></span> Ask about my work',
+    "</button>"
+  ].join("");
+  document.body.appendChild(root);
+
+  var floatRoot = document.createElement("section");
+  floatRoot.id = "pa-panel";
+  document.body.appendChild(floatRoot);
+  var floatChat = mount(floatRoot, "float");
+
+  var toggle = root.querySelector(".pa-toggle");
+  var closeBtn = floatChat.root.querySelector("[data-pa-close]");
+
+  function openFloat() {
+    floatChat.root.classList.add("open");
     toggle.style.display = "none";
     toggle.setAttribute("aria-expanded", "true");
-    input.focus();
+    floatChat.input.focus();
   }
 
-  function shut() {
-    panel.classList.remove("open");
+  function shutFloat() {
+    floatChat.root.classList.remove("open");
     toggle.style.display = "";
     toggle.setAttribute("aria-expanded", "false");
   }
 
-  toggle.addEventListener("click", open);
-
-  Array.prototype.forEach.call(
-    document.querySelectorAll("[data-assistant-open]"),
-    function (button) {
-      button.addEventListener("click", function (event) {
-        event.preventDefault();
-        open();
-      });
-    }
-  );
-  close.addEventListener("click", shut);
+  toggle.addEventListener("click", openFloat);
+  if (closeBtn) closeBtn.addEventListener("click", shutFloat);
   document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && panel.classList.contains("open")) shut();
+    if (event.key === "Escape" && floatChat.root.classList.contains("open")) shutFloat();
   });
+
+  // On the Contact section the inline panel is the chat: no second pill there.
+  if (inlineChat && "IntersectionObserver" in window) {
+    var io = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            root.classList.add("pa-hidden");
+            if (floatChat.root.classList.contains("open")) shutFloat();
+          } else {
+            root.classList.remove("pa-hidden");
+          }
+        });
+      },
+      { threshold: 0.2 }
+    );
+    io.observe(inlineChat.root);
+  }
+
+  history.forEach(function (turn) {
+    bubbleAll(turn.content, turn.role === "user" ? "user" : "bot");
+  });
+  if (!history.length) {
+    bubbleAll(
+      "Hi. Ask me about Mohamed's projects, skills or services, or tell me what you want to build and I will pass it to him.",
+      "bot"
+    );
+  }
 
   var busy = false;
 
-  form.addEventListener("submit", function (event) {
-    event.preventDefault();
-    var text = input.value.trim();
+  function setBusy(state) {
+    busy = state;
+    chats.forEach(function (chat) {
+      chat.send.disabled = state;
+    });
+  }
+
+  function ask(text) {
     if (!text || busy) return;
 
-    busy = true;
-    send.disabled = true;
-    input.value = "";
-    bubble(text, "user");
-    var pending = bubble("...", "bot");
+    setBusy(true);
+    chats.forEach(function (chat) {
+      chat.input.value = "";
+    });
+    bubbleAll(text, "user");
+    var pendings = chats.map(function (chat) {
+      return bubbleIn(chat, "...", "bot");
+    });
 
     var payload = {
       message: text,
@@ -198,22 +257,26 @@
       })
       .then(function (data) {
         var reply = (data && data.reply) || "Sorry, I could not answer that.";
-        pending.className = "pa-msg bot";
-        render(pending, reply);
+        pendings.forEach(function (el) {
+          el.className = "pa-msg bot";
+          render(el, reply);
+        });
         history.push({ role: "user", content: text });
         history.push({ role: "assistant", content: reply });
         save();
       })
       .catch(function () {
-        pending.textContent =
-          "The assistant is not reachable right now. You can email Mohamed at mofaty24@gmail.com.";
-        pending.className = "pa-msg err";
+        pendings.forEach(function (el) {
+          el.textContent =
+            "The assistant is not reachable right now. You can email Mohamed at mofaty24@gmail.com.";
+          el.className = "pa-msg err";
+        });
       })
       .then(function () {
-        busy = false;
-        send.disabled = false;
-        log.scrollTop = log.scrollHeight;
-        input.focus();
+        setBusy(false);
+        chats.forEach(function (chat) {
+          chat.log.scrollTop = chat.log.scrollHeight;
+        });
       });
-  });
+  }
 })();
