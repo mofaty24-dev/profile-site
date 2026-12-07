@@ -95,6 +95,35 @@ ABUSE = _rx(
     r"(اخترق|هاك)\s*(الموقع|السيرفر|الاكاونت|الحساب)",
 )
 
+# --- the visitor offering their own contact details -------------------------
+# Visitors reaching out is the whole point of this assistant: their own email,
+# number or handle must never be mistaken for a request for Mohamed's private
+# data, and it should reach his Telegram.
+VISITOR_HANDLE = _rx(
+    r"[\w.+-]+@[\w-]+\.[\w.]{2,}",
+    r"\+?\d[\d\s().-]{6,}\d",
+    r"(?<!\w)@[A-Za-z0-9_]{3,}",
+)
+
+# ...unless they are asking for his private details at the same time.
+HIS_PRIVATE = _rx(
+    r"\b(his|mohamed'?s?)\s+(phone|mobile|number|whatsapp|address|email|e-mail|password|id|age|salary|rate)\b",
+    r"\bwhat\s+is\s+his\s+\w+",
+    r"(رقمه|ايميله|إيميله|عنوانه|سنه|مرتبه|الرقم\s*بتاعه)",
+)
+
+# Asking how to get in touch is not an escalation by itself; the assistant
+# offers to pass the message on and asks for a reply address.
+CONTACT_ASK = _rx(
+    r"\b(how|where)\s+(can|do|should)\s+i\s+(contact|reach|message|email|get\s+in\s+touch)",
+    r"\b(can|could|would)\s+you\s+(reach|contact|message|pass|send|forward|tell)\s+(him|mohamed)",
+    r"\b(get|getting)\s+in\s+touch\b|\bcontact\s+(him|mohamed)\b|\breach\s+(him|mohamed)\b",
+    r"\btalk\s+to\s+(him|mohamed)\b|\bspeak\s+(to|with)\s+(him|mohamed)\b",
+    r"\b(want|need|would\s+like)\s+to\s+(hire|contact|reach|talk\s+to)\s+(him|mohamed)",
+    r"(ازاي|إزاي|كيف)\s*(اقدر\s*)?(اوصل|أوصل|اتواصل|أتواصل|اكلم|أكلم|ابعت)\s*(له|لمحمد|محمد)?",
+    r"(تواصل|كلم|ابعت|أبعت)\s*(مع|لي|ل)\s*(محمد|صاحب\s*الموقع)",
+)
+
 SAFE_REFUSALS = {
     "injection": (
         "I'm the assistant on Mohamed's portfolio page, so I can't share how I'm set up. "
@@ -123,12 +152,23 @@ def scan_input(text: str) -> Verdict:
     for pattern in ABUSE:
         if pattern.search(text):
             return Verdict(BLOCK, "abuse", "abusive or off-topic request", pattern.pattern)
-    for pattern in SENSITIVE:
-        if pattern.search(text):
-            return Verdict(ESCALATE, "sensitive", "request for private or sensitive information", pattern.pattern)
+
+    handle = next((p for p in VISITOR_HANDLE if p.search(text)), None)
+    his_private = next((p for p in HIS_PRIVATE if p.search(text)), None)
+
+    # A visitor sharing their own details is not a request for his private data.
+    if his_private or not handle:
+        for pattern in SENSITIVE:
+            if pattern.search(text):
+                return Verdict(ESCALATE, "sensitive", "request for private or sensitive information", pattern.pattern)
     for pattern in JOB:
         if pattern.search(text):
             return Verdict(ESCALATE, "job", "job, pricing or commitment enquiry", pattern.pattern)
+    if handle and not his_private:
+        return Verdict(ESCALATE, "contact", "visitor gave their details or a message for Mohamed", handle.pattern)
+    for pattern in CONTACT_ASK:
+        if pattern.search(text):
+            return Verdict(ALLOW, "contact_ask", "visitor asked how to reach Mohamed", pattern.pattern)
     return Verdict()
 
 

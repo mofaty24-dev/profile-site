@@ -110,6 +110,7 @@ def format_alert(
     contact: str = "",
 ) -> str:
     labels = {
+        "contact": "Message for you from a visitor",
         "job": "Job / work enquiry",
         "sensitive": "Sensitive request",
         "injection": "Injection or attack attempt",
