@@ -5,3 +5,5 @@ langchain-core==1.7.7
 langchain-groq==1.1.3
 aiogram==3.31.0
 python-dotenv==1.2.1
+langchain-google-genai   # Gemini fallback
+langchain-openai         # OpenRouter fallback (OpenAI-compatible API)

@@ -71,22 +71,71 @@ def build_tools(notifier: Notifier, context: dict[str, Any]) -> list:
     return [escalate_to_mohamed, get_project_details]
 
 
+def build_model_chain(settings):
+    """Groq first, then Gemini, then OpenRouter, as one LangChain fallback chain.
+
+    Each provider is added only when its key is set, so the app keeps working
+    with one key and simply gets more resilient with more. A rate limit, an
+    outage or a dead model on one provider rolls the same request to the next.
+    """
+    models = []
+
+    if settings.groq_api_key:
+        from langchain_groq import ChatGroq
+
+        kwargs: dict[str, Any] = {
+            "model": settings.groq_model,
+            "groq_api_key": settings.groq_api_key,
+            "temperature": settings.temperature,
+        }
+        if settings.groq_api_base:
+            kwargs["groq_api_base"] = settings.groq_api_base
+        models.append(ChatGroq(**kwargs))
+
+    if settings.gemini_api_key:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        models.append(
+            ChatGoogleGenerativeAI(
+                model=settings.gemini_model,
+                google_api_key=settings.gemini_api_key,
+                temperature=settings.temperature,
+            )
+        )
+
+    if settings.openrouter_api_key:
+        from langchain_openai import ChatOpenAI
+
+        models.append(
+            ChatOpenAI(
+                model=settings.openrouter_model,
+                api_key=settings.openrouter_api_key,
+                base_url=settings.openrouter_base,
+                temperature=settings.temperature,
+                default_headers={
+                    "HTTP-Referer": "https://mohamed-fathy-portfolio-omega.vercel.app",
+                    "X-Title": "Mohamed Fathy portfolio assistant",
+                },
+            )
+        )
+
+    if not models:
+        return None
+    if len(models) == 1:
+        return models[0]
+    return models[0].with_fallbacks(models[1:])
+
+
 def build_agent(settings, notifier: Notifier, context: dict[str, Any]):
     """Return a compiled LangChain agent, or None when no model key is set."""
     if not settings.llm_configured:
         return None
 
     from langchain.agents import create_agent
-    from langchain_groq import ChatGroq
 
-    kwargs: dict[str, Any] = {
-        "model": settings.groq_model,
-        "groq_api_key": settings.groq_api_key,
-        "temperature": settings.temperature,
-    }
-    if settings.groq_api_base:
-        kwargs["groq_api_base"] = settings.groq_api_base
-    model = ChatGroq(**kwargs)
+    model = build_model_chain(settings)
+    if model is None:
+        return None
 
     return create_agent(
         model=model,

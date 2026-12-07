@@ -84,7 +84,8 @@ def create_app() -> FastAPI:
         store = get_store()
         return {
             "status": "ok",
-            "model": settings.groq_model if settings.llm_configured else "offline-fallback",
+            "model": settings.chain[0] if settings.chain else "offline-fallback",
+            "chain": list(settings.chain),
             "llm_configured": settings.llm_configured,
             "telegram_configured": settings.telegram_configured,
             "state": store.name,
