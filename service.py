@@ -6,10 +6,12 @@ Vercel:     api/index.py re-exports `app` from here.
 from __future__ import annotations
 
 import os
+import secrets
+import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,6 +20,8 @@ from pydantic import BaseModel, Field
 from portfolio_assistant import talk_with_assistant_async
 from portfolio_assistant.assistant import get_store
 from portfolio_assistant.config import get_settings
+from portfolio_assistant.notify import Notifier, format_alert
+from portfolio_assistant.pending import get_pending_store
 
 
 class Turn(BaseModel):
@@ -33,6 +37,11 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     reply: str
+
+
+class ReminderAction(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    action: str = Field(default="resolve", pattern="^(resolve|nudge)$")
 
 
 DEMO_PAGE = """<!doctype html>
@@ -90,6 +99,7 @@ def create_app() -> FastAPI:
             "telegram_configured": settings.telegram_configured,
             "state": store.name,
             "state_persistent": store.persistent,
+            "reminders_configured": bool(settings.reminder_key),
         }
 
     @app.post("/api/chat", response_model=ChatResponse)
@@ -97,6 +107,81 @@ def create_app() -> FastAPI:
         history = [turn.model_dump() for turn in request.history] if request.history else None
         reply = await talk_with_assistant_async(request.message, request.session_id, history)
         return ChatResponse(reply=reply)
+
+
+    # --- follow-up reminders -------------------------------------------------
+    # Protected by REMINDER_KEY: this is an operator endpoint, not a public one.
+    def _check_reminder_key(request: Request) -> None:
+        if not settings.reminder_key:
+            raise HTTPException(status_code=503, detail="Reminders are not configured")
+        sent = request.headers.get("x-reminder-key", "")
+        if not secrets.compare_digest(sent, settings.reminder_key):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+
+    @app.get("/api/reminders")
+    async def list_reminders(request: Request) -> dict[str, Any]:
+        _check_reminder_key(request)
+        items = await get_pending_store().list()
+        now = time.time()
+        after = max(1, settings.reminder_after_minutes) * 60
+        pending = []
+        for item in items:
+            created = float(item.get("created_at") or now)
+            age = int((now - created) // 60)
+            pending.append(
+                {
+                    "id": item.get("id"),
+                    "contact": item.get("contact"),
+                    "question": item.get("question"),
+                    "summary": item.get("summary"),
+                    "category": item.get("category"),
+                    "session_id": item.get("session_id"),
+                    "age_minutes": age,
+                    "nudged_at": item.get("nudged_at"),
+                    "overdue": (now - created) >= after and not item.get("nudged_at"),
+                }
+            )
+        return {
+            "count": len(pending),
+            "overdue": sum(1 for item in pending if item["overdue"]),
+            "reminder_after_minutes": settings.reminder_after_minutes,
+            "pending": pending,
+        }
+
+    @app.post("/api/reminders")
+    async def act_on_reminder(request: Request, action: ReminderAction) -> dict[str, Any]:
+        _check_reminder_key(request)
+        store = get_pending_store()
+        items = {item.get("id"): item for item in await store.list()}
+        item = items.get(action.id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Unknown enquiry")
+        if action.action == "resolve":
+            await store.resolve(action.id)
+            return {"resolved": action.id}
+        notifier = Notifier(
+            token=settings.telegram_bot_token,
+            chat_id=settings.telegram_chat_id,
+            api_base=settings.telegram_api_base,
+            log_path=settings.escalation_log,
+        )
+        alert = format_alert(
+            kind="general",
+            visitor_message=item.get("question", ""),
+            summary=(
+                "Still unanswered: "
+                + (item.get("summary") or "a visitor enquiry")
+                + f" ({int((time.time() - float(item.get('created_at') or time.time())) // 60)} min old). "
+                + f"Reply to {item.get('contact') or 'the visitor'}."
+            ),
+            session_id=item.get("session_id", ""),
+            contact=item.get("contact", ""),
+        )
+        record = await notifier.send(alert, category="general", meta={"source": "reminder", "id": action.id})
+        if record.get("delivered") or record.get("error") == "duplicate":
+            await store.mark_nudged(action.id)
+            return {"nudged": action.id, "delivered": bool(record.get("delivered"))}
+        raise HTTPException(status_code=502, detail="Telegram did not accept the reminder")
 
     static_dir = Path(__file__).resolve().parent
     serve_static = os.getenv("SERVE_STATIC", "0") == "1" or not os.getenv("VERCEL")

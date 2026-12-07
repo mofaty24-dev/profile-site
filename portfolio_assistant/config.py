@@ -33,6 +33,8 @@ class Settings:
     escalation_log: str
     upstash_redis_rest_url: str
     upstash_redis_rest_token: str
+    reminder_key: str
+    reminder_after_minutes: int
     allowed_origins: tuple[str, ...]
     max_message_chars: int
     rate_limit_per_hour: int
@@ -76,6 +78,8 @@ def get_settings() -> Settings:
         escalation_log=_env("ESCALATION_LOG", os.path.join(os.getcwd(), "escalations.jsonl")),
         upstash_redis_rest_url=_env("UPSTASH_REDIS_REST_URL"),
         upstash_redis_rest_token=_env("UPSTASH_REDIS_REST_TOKEN"),
+        reminder_key=_env("REMINDER_KEY"),
+        reminder_after_minutes=int(_env("REMINDER_AFTER_MINUTES", "180") or 180),
         allowed_origins=tuple(
             origin.strip()
             for origin in _env(

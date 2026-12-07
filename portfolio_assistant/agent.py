@@ -8,6 +8,7 @@ from langchain_core.tools import tool
 
 from .knowledge import FACTS, OFFLINE_TOPICS, PROJECTS, SYSTEM_PROMPT
 from .notify import Notifier, format_alert
+from .pending import record_enquiry
 
 KNOWN_CATEGORIES = {"contact", "job", "sensitive", "injection", "abuse", "general"}
 
@@ -51,6 +52,14 @@ def build_tools(notifier: Notifier, context: dict[str, Any]) -> list:
         )
         record = await notifier.send(alert, category=kind, meta={"session_id": context.get("session_id", "")})
         if record.get("delivered"):
+            # Waiting on Mohamed now: keep it so a reminder can chase it.
+            await record_enquiry(
+                session_id=context.get("session_id", ""),
+                contact=visitor_contact,
+                question=context.get("message", ""),
+                summary=summary,
+                category=kind,
+            )
             return "Alert sent to Mohamed's Telegram."
         if record.get("error") == "duplicate":
             return "Mohamed has already been alerted about this."
