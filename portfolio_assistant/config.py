@@ -33,6 +33,9 @@ class Settings:
     escalation_log: str
     upstash_redis_rest_url: str
     upstash_redis_rest_token: str
+    resend_api_key: str
+    escalation_email: str
+    escalation_email_from: str
     reminder_key: str
     reminder_after_minutes: int
     allowed_origins: tuple[str, ...]
@@ -57,6 +60,10 @@ class Settings:
         return tuple(names)
 
     @property
+    def email_configured(self) -> bool:
+        return bool(self.resend_api_key and self.escalation_email)
+
+    @property
     def telegram_configured(self) -> bool:
         return bool(self.telegram_bot_token and self.telegram_chat_id)
 
@@ -78,6 +85,9 @@ def get_settings() -> Settings:
         escalation_log=_env("ESCALATION_LOG", os.path.join(os.getcwd(), "escalations.jsonl")),
         upstash_redis_rest_url=_env("UPSTASH_REDIS_REST_URL"),
         upstash_redis_rest_token=_env("UPSTASH_REDIS_REST_TOKEN"),
+        resend_api_key=_env("RESEND_API_KEY"),
+        escalation_email=_env("ESCALATION_EMAIL", "mofaty24@gmail.com"),
+        escalation_email_from=_env("ESCALATION_EMAIL_FROM", "Portfolio assistant <onboarding@resend.dev>"),
         reminder_key=_env("REMINDER_KEY"),
         reminder_after_minutes=int(_env("REMINDER_AFTER_MINUTES", "180") or 180),
         allowed_origins=tuple(

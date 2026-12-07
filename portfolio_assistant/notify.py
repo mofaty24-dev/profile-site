@@ -78,8 +78,45 @@ class Notifier:
             self.sent_count += 1
         except Exception as exc:  # network, bad token, wrong chat id
             record["error"] = f"{type(exc).__name__}: {exc}"
+        if record["delivered"]:
+            await self._copy_to_email(record)
         self._write_log(record)
+        try:  # archive every alert, so nothing lives only on his phone
+            from .pending import record_alert
+
+            await record_alert(
+                {
+                    "ts": record["ts"],
+                    "category": category,
+                    "text": text,
+                    "delivered": record["delivered"],
+                    "error": record.get("error"),
+                    "meta": record.get("meta", {}),
+                    "email": record.get("email"),
+                }
+            )
+        except Exception:  # never break a reply because the archive failed
+            pass
         return record
+
+    async def _copy_to_email(self, record: dict[str, Any]) -> None:
+        """Send the same alert to Mohamed's inbox through Resend."""
+        try:
+            from .config import get_settings
+            from .mailer import send_email
+
+            settings = get_settings()
+            if not settings.email_configured:
+                return
+            record["email"] = await send_email(
+                api_key=settings.resend_api_key,
+                to=settings.escalation_email,
+                subject=f"Portfolio assistant: {record['category']} alert",
+                text=record["text"],
+                sender=settings.escalation_email_from,
+            )
+        except Exception as exc:
+            record["email"] = {"delivered": False, "error": f"{type(exc).__name__}: {exc}"}
 
     async def _send_aiogram(self, text: str) -> None:
         from aiogram import Bot
