@@ -43,7 +43,11 @@ def build_tools(notifier: Notifier, context: dict[str, Any]) -> list:
             return "Alert sent to Mohamed's Telegram."
         if record.get("error") == "duplicate":
             return "Mohamed has already been alerted about this."
-        return "Alert logged for Mohamed (Telegram not reachable right now); he will see it in the escalation log."
+        return (
+            "The alert did not reach Mohamed (Telegram is unreachable right now). "
+            "Do not tell the visitor the message was passed on. Ask them to email "
+            "mofaty24@gmail.com directly instead."
+        )
 
     @tool
     def get_project_details(project: str) -> str:
@@ -131,15 +135,26 @@ async def offline_answer(text: str, verdict, notifier: Notifier, context: dict[s
             summary=verdict.reason,
             session_id=context.get("session_id", ""),
         )
-        await notifier.send(alert, category=verdict.category)
+        record = await notifier.send(alert, category=verdict.category)
+        delivered = bool(record.get("delivered")) or record.get("error") == "duplicate"
         if verdict.category == "sensitive":
+            if delivered:
+                return (
+                    "I can't share personal or private details, but I've flagged your question to Mohamed. "
+                    "He answers those himself: mofaty24@gmail.com"
+                )
             return (
-                "I can't share personal or private details, but I've flagged your question to Mohamed. "
-                "He answers those himself: mofaty24@gmail.com"
+                "I can't share personal or private details, and I couldn't send your question through "
+                "just now. Email Mohamed directly: mofaty24@gmail.com"
+            )
+        if delivered:
+            return (
+                "I've passed this to Mohamed and he'll reply to you directly. "
+                "You can also email him at mofaty24@gmail.com."
             )
         return (
-            "I've passed this to Mohamed and he'll reply to you directly. "
-            "You can also email him at mofaty24@gmail.com."
+            "I couldn't send your message through just now, so please email Mohamed directly "
+            "at mofaty24@gmail.com. He answers those himself."
         )
 
     lowered = (text or "").lower()
