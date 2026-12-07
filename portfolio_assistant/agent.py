@@ -34,6 +34,14 @@ def build_tools(notifier: Notifier, context: dict[str, Any]) -> list:
         kind = (category or "general").strip().lower()
         if kind not in KNOWN_CATEGORIES:
             kind = "general"
+
+        # A message that needs Mohamed's reply is useless to him without a way
+        # to reach the visitor, so ask for it before anything is sent.
+        if kind in {"contact", "job"} and not (visitor_contact or "").strip():
+            return (
+                "Nothing sent yet: ask the visitor for their email address or phone number first, "
+                "then call this tool again with it. Do not tell them the message was passed on."
+            )
         alert = format_alert(
             kind=kind,
             visitor_message=context.get("message", ""),
