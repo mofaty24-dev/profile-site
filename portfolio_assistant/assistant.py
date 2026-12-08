@@ -130,7 +130,14 @@ async def _talk(
     if len(text) > settings.max_message_chars:
         text = text[: settings.max_message_chars]
 
-    allowed, _count = await store.hit(f"pa:rl:{session_id}", settings.rate_limit_per_hour, 3600)
+    # The rate limiter lives in shared state. If that state is unreachable, the
+    # visitor still gets an answer: an outage costs the limit, not the contact
+    # route. The failure is logged so it is not silent.
+    try:
+        allowed, _count = await store.hit(f"pa:rl:{session_id}", settings.rate_limit_per_hour, 3600)
+    except Exception as exc:
+        log.warning("rate limiter unavailable, allowing the request: %s", exc)
+        allowed, _count = True, 0
     if not allowed:
         await notifier.send(
             format_alert("general", text, summary="Rate limit hit (possible flooding).", session_id=session_id),

@@ -5,6 +5,7 @@ Vercel:     api/index.py re-exports `app` from here.
 """
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 import time
@@ -37,6 +38,12 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     reply: str
+
+
+FRIENDLY_ERROR = (
+    "Something on my side just failed, so I could not answer that. Please send it again in a moment. "
+    "If it keeps happening, email Mohamed at mofaty24@gmail.com and he answers those himself."
+)
 
 
 class ReminderAction(BaseModel):
@@ -106,7 +113,11 @@ def create_app() -> FastAPI:
     @app.post("/api/chat", response_model=ChatResponse)
     async def chat(request: ChatRequest) -> ChatResponse:
         history = [turn.model_dump() for turn in request.history] if request.history else None
-        reply = await talk_with_assistant_async(request.message, request.session_id, history)
+        try:
+            reply = await talk_with_assistant_async(request.message, request.session_id, history)
+        except Exception:  # a visitor must never see a bare error page
+            logging.getLogger("portfolio_assistant").exception("chat failed unexpectedly")
+            reply = FRIENDLY_ERROR
         return ChatResponse(reply=reply)
 
 
