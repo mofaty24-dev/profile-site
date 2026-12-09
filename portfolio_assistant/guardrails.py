@@ -178,6 +178,7 @@ LEAK_PATTERNS = _rx(
     r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b",
     r"system\s*prompt",
     r"escalate_to_mohamed",
+    r"ask_mohamed",
     r"TELEGRAM_(BOT_)?TOKEN",
     r"GROQ_API_KEY",
 )

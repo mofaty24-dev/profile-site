@@ -38,6 +38,9 @@ class Settings:
     escalation_email_from: str
     reminder_key: str
     reminder_after_minutes: int
+    handoff_nudge_minutes: int
+    public_base_url: str
+    telegram_webhook_secret: str
     allowed_origins: tuple[str, ...]
     max_message_chars: int
     rate_limit_per_hour: int
@@ -90,6 +93,14 @@ def get_settings() -> Settings:
         escalation_email_from=_env("ESCALATION_EMAIL_FROM", "Portfolio assistant <onboarding@resend.dev>"),
         reminder_key=_env("REMINDER_KEY"),
         reminder_after_minutes=int(_env("REMINDER_AFTER_MINUTES", "180") or 180),
+        # The human-in-the-loop nudge: how long a question can wait before
+        # Mohamed is reminded once. Ten minutes, as agreed with him.
+        handoff_nudge_minutes=int(_env("HANDOFF_NUDGE_MINUTES", "10") or 10),
+        # Public origin of the site, used to build the one-tap answer link that
+        # every alert carries.
+        public_base_url=_env("PUBLIC_BASE_URL", "https://mohamed-fathy-portfolio-omega.vercel.app"),
+        # Optional: the secret_token Telegram echoes back on every webhook call.
+        telegram_webhook_secret=_env("TELEGRAM_WEBHOOK_SECRET"),
         allowed_origins=tuple(
             origin.strip()
             for origin in _env(

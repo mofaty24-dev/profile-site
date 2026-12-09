@@ -7,22 +7,45 @@
   "use strict";
 
   var ENDPOINT = "/api/chat";
+  var HANDOFF_ENDPOINT = "/api/handoff";
   var STORAGE_KEY = "mohamed-assistant-history";
+  var SESSION_KEY = "mohamed-assistant-session";
+  var SHOWN_KEY = "mohamed-assistant-answer-shown";
   var MAX_TURNS = 8;
+  var POLL_MS = 15000;
+  var POLL_MAX_MS = 40 * 60 * 1000;
+
+  /* The session id has to outlive the tab: Mohamed's answer is stored on the
+   * server against this id, and a visitor who closes the page and comes back
+   * on the same browser should still find it. localStorage does that;
+   * sessionStorage is only the fallback when storage is blocked. */
+  var store = (function () {
+    try {
+      var probe = "mohamed-assistant-probe";
+      localStorage.setItem(probe, "1");
+      localStorage.removeItem(probe);
+      return localStorage;
+    } catch (err) {
+      return sessionStorage;
+    }
+  })();
 
   var history = [];
   try {
-    history = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || "[]") || [];
+    history = JSON.parse(store.getItem(STORAGE_KEY) || "[]") || [];
   } catch (err) {
     history = [];
   }
 
   var sessionId = (function () {
-    var key = "mohamed-assistant-session";
-    var existing = sessionStorage.getItem(key);
+    var existing = store.getItem(SESSION_KEY);
     if (existing) return existing;
     var fresh = "s-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
-    sessionStorage.setItem(key, fresh);
+    try {
+      store.setItem(SESSION_KEY, fresh);
+    } catch (err) {
+      /* storage may be disabled; the conversation still works in memory */
+    }
     return fresh;
   })();
 
@@ -144,7 +167,7 @@
 
   function save() {
     try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(-MAX_TURNS * 2)));
+      store.setItem(STORAGE_KEY, JSON.stringify(history.slice(-MAX_TURNS * 2)));
     } catch (err) {
       /* storage may be disabled; the conversation still works in memory */
     }
@@ -209,6 +232,91 @@
     io.observe(inlineChat.root);
   }
 
+  /* --- waiting on Mohamed ------------------------------------------------
+   * While a question is with him the page polls for the answer, which lives
+   * on the server. The poll also gives the server its chance to nudge him
+   * once if the question has waited too long. */
+  var pollTimer = null;
+  var pollStarted = 0;
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function shownAnswer() {
+    try {
+      return store.getItem(SHOWN_KEY) || "";
+    } catch (err) {
+      return "";
+    }
+  }
+
+  function markShown(id) {
+    try {
+      store.setItem(SHOWN_KEY, id || "");
+    } catch (err) {
+      /* not fatal */
+    }
+  }
+
+  function setNote(contactSaved) {
+    chats.forEach(function (chat) {
+      var note = chat.root.querySelector(".pa-note");
+      if (!note) return;
+      note.textContent = contactSaved
+        ? "Mohamed has your question and your contact details."
+        : "Mohamed has your question. His answer appears here.";
+    });
+  }
+
+  function showAnswer(state) {
+    if (!state || !state.answer) return;
+    if (state.id && shownAnswer() === state.id) return;
+    var text = state.answer_text || state.answer;
+    bubbleAll(text, "bot");
+    history.push({ role: "assistant", content: text });
+    save();
+    if (state.id) markShown(state.id);
+    chats.forEach(function (chat) {
+      var note = chat.root.querySelector('.pa-note');
+      if (note) note.textContent = 'Mohamed answered. Ask me anything else about his work.';
+    });
+    stopPolling();
+  }
+
+  function applyHandoff(state) {
+    if (!state || !state.status) return;
+    if (state.status === "answered" || state.status === "delivered") showAnswer(state);
+    else if (state.status === "open" || state.status === "waiting") {
+      setNote(state.contact_saved);
+      startPolling();
+    }
+  }
+
+  function poll() {
+    if (Date.now() - pollStarted > POLL_MAX_MS) {
+      stopPolling();
+      return;
+    }
+    fetch(HANDOFF_ENDPOINT + "?session_id=" + encodeURIComponent(sessionId))
+      .then(function (response) {
+        return response.ok ? response.json() : null;
+      })
+      .then(applyHandoff)
+      .catch(function () {
+        /* a dropped poll is not an error: the answer is on the server */
+      });
+  }
+
+  function startPolling() {
+    if (pollTimer) return;
+    pollStarted = Date.now();
+    pollTimer = setInterval(poll, POLL_MS);
+  }
+
   history.forEach(function (turn) {
     bubbleAll(turn.content, turn.role === "user" ? "user" : "bot");
   });
@@ -218,6 +326,14 @@
       "bot"
     );
   }
+
+  /* A returning visitor, or one who reloaded while a question was open. */
+  fetch(HANDOFF_ENDPOINT + "?session_id=" + encodeURIComponent(sessionId))
+    .then(function (response) {
+      return response.ok ? response.json() : null;
+    })
+    .then(applyHandoff)
+    .catch(function () {});
 
   var busy = false;
 
@@ -264,6 +380,7 @@
         history.push({ role: "user", content: text });
         history.push({ role: "assistant", content: reply });
         save();
+        if (data && data.handoff) applyHandoff(data.handoff);
       })
       .catch(function () {
         pendings.forEach(function (el) {

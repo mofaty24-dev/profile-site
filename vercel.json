@@ -33,6 +33,15 @@
     },
     "api/health.py": {
       "maxDuration": 15
+    },
+    "api/handoff.py": {
+      "maxDuration": 30
+    },
+    "api/telegram.py": {
+      "maxDuration": 30
+    },
+    "api/operator.py": {
+      "maxDuration": 20
     }
   }
 }

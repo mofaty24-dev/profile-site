@@ -15,7 +15,8 @@ import logging
 import threading
 from typing import Any
 
-from .agent import build_agent, extract_reply, offline_answer
+from . import handoff, pending
+from .agent import build_agent, escalate, extract_reply, offline_answer
 from .config import get_settings
 from .guardrails import BLOCK, SAFE_REFUSALS, sanitize_output, scan_input
 from .notify import Notifier, format_alert
@@ -39,10 +40,15 @@ def get_store() -> Store:
 
 
 def configure_store(store: Store) -> None:
-    """Point the assistant at a specific store (used by tests)."""
+    """Point the assistant at a specific store (used by tests).
+
+    The stored key has to match the current settings, or the next get_store()
+    would treat this store as stale and rebuild it.
+    """
     global _STORE, _STORE_KEY
+    settings = get_settings()
     _STORE = store
-    _STORE_KEY = None
+    _STORE_KEY = (settings.upstash_redis_rest_url, settings.upstash_redis_rest_token)
 
 
 def talk_with_assistant(
@@ -65,9 +71,14 @@ async def talk_with_assistant_async(
     message: str,
     session_id: str = "default",
     history: list[dict[str, Any]] | None = None,
+    state: dict[str, Any] | None = None,
 ) -> str:
-    """Coroutine form of :func:`talk_with_assistant`."""
-    return await _talk(message, session_id, history)
+    """Coroutine form of :func:`talk_with_assistant`.
+
+    `state` is filled with what the HTTP layer needs to tell the page about the
+    visitor's open question, under "handoff".
+    """
+    return await _talk(message, session_id, history, state)
 
 
 def reset_session(session_id: str = "default") -> None:
@@ -115,7 +126,9 @@ async def _talk(
     message: str,
     session_id: str,
     history: list[dict[str, Any]] | None = None,
+    state: dict[str, Any] | None = None,
 ) -> str:
+    state = state if state is not None else {}
     settings = get_settings()
     store = get_store()
     notifier = Notifier(
@@ -129,6 +142,15 @@ async def _talk(
         return "Ask me anything about Mohamed's projects, skills or services."
     if len(text) > settings.max_message_chars:
         text = text[: settings.max_message_chars]
+
+    async def remember(reply_text: str) -> None:
+        try:
+            await store.append(
+                session_id,
+                [{"role": "user", "content": text}, {"role": "assistant", "content": reply_text}],
+            )
+        except Exception as exc:  # never fail a reply because state could not be saved
+            log.warning("could not save history for %s: %s", session_id, exc)
 
     # The rate limiter lives in shared state. If that state is unreachable, the
     # visitor still gets an answer: an outage costs the limit, not the contact
@@ -145,17 +167,32 @@ async def _talk(
         )
         return SAFE_REFUSALS["rate_limit"]
 
+    # --- human in the loop -------------------------------------------------
+    # Mohamed's answer is stored against this session, not in the browser, so
+    # it is here whether the visitor is still on the page or came back later.
+    answered = await pending.last_answer(session_id)
+    if answered and answered.get("status") == pending.ANSWERED:
+        await pending.mark_delivered(answered["id"])
+        reply = handoff.answer_reply(text, answered.get("answer", ""))
+        state["handoff"] = handoff.state_payload(answered, delivered=True)
+        await remember(reply)
+        return reply
+
+    # A question already with Mohamed: the visitor either leaves a contact
+    # method for it or keeps talking about something else.
+    open_item = await pending.open_enquiry(session_id)
+
     verdict = scan_input(text)
     context = {"session_id": session_id, "message": text}
 
-    async def remember(reply_text: str) -> None:
-        try:
-            await store.append(
-                session_id,
-                [{"role": "user", "content": text}, {"role": "assistant", "content": reply_text}],
-            )
-        except Exception as exc:  # never fail a reply because state could not be saved
-            log.warning("could not save history for %s: %s", session_id, exc)
+    if open_item:
+        contact = handoff.find_contact(text)
+        if contact and not (open_item.get("contact") or "").strip():
+            updated = await handoff.attach_contact(open_item, contact)
+            reply = handoff.contact_saved_reply(text, contact)
+            state["handoff"] = handoff.state_payload(updated or open_item)
+            await remember(reply)
+            return reply
 
     if verdict.action == BLOCK:
         await notifier.send(
@@ -225,20 +262,33 @@ async def _talk(
 
     reply = sanitize_output(reply)
 
-    # Safety net: a business-sensitive message must reach Mohamed even if the
+    # Safety net 1: a business-sensitive message must reach Mohamed even if the
     # model forgot to call the tool.
-    if verdict.escalated and notifier.sent_count == 0:
-        await notifier.send(
-            format_alert(
-                kind=verdict.category,
-                visitor_message=text,
-                summary=f"{verdict.reason} (raised by the guardrail, model did not escalate)",
-                session_id=session_id,
-                reply=reply,
-            ),
-            category=verdict.category,
-            meta={"session_id": session_id, "source": "guardrail"},
+    if verdict.escalated and notifier.sent_count == 0 and not context.get("handoff"):
+        await escalate(
+            notifier,
+            context,
+            verdict.category,
+            f"{verdict.reason} (raised by the guardrail, the model did not escalate)",
         )
+
+    # Safety net 2: a reply that admits it does not know, with nobody asked.
+    if not context.get("handoff") and handoff.looks_unsure(reply) and not verdict.escalated:
+        await escalate(
+            notifier,
+            context,
+            "unanswered",
+            "the assistant said it did not have the answer, so the question was passed on",
+        )
+
+    if context.get("handoff"):
+        # Whatever the model wrote, the visitor gets the one message that says
+        # what is happening and how not to wait for it.
+        reply = handoff.waiting_reply(text)
+        state["handoff"] = handoff.state_payload(context["handoff"])
+    elif open_item:
+        reply = f"{reply}\n\n{handoff.still_waiting_tail(text)}"
+        state["handoff"] = handoff.state_payload(open_item)
 
     await remember(reply)
     return reply

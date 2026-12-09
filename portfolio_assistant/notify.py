@@ -73,7 +73,7 @@ class Notifier:
             self._write_log(record)
             return record
         try:
-            await self._send_aiogram(text)
+            record["message_id"] = await self._send_aiogram(text)
             record["delivered"] = True
             self.sent_count += 1
         except Exception as exc:  # network, bad token, wrong chat id
@@ -118,7 +118,7 @@ class Notifier:
         except Exception as exc:
             record["email"] = {"delivered": False, "error": f"{type(exc).__name__}: {exc}"}
 
-    async def _send_aiogram(self, text: str) -> None:
+    async def _send_aiogram(self, text: str) -> Any:
         from aiogram import Bot
         from aiogram.client.session.aiohttp import AiohttpSession
 
@@ -129,9 +129,29 @@ class Notifier:
             session = AiohttpSession(api=TelegramAPIServer.from_base(self.api_base))
         bot = Bot(token=self.token, session=session)
         try:
-            await bot.send_message(chat_id=self.chat_id, text=text, disable_web_page_preview=True)
+            message = await bot.send_message(chat_id=self.chat_id, text=text, disable_web_page_preview=True)
+            return getattr(message, "message_id", None)
         finally:
             await bot.session.close()
+
+    async def reply(self, text: str) -> bool:
+        """Send a short confirmation back to Mohamed's chat. Never raises."""
+        if not self.configured:
+            return False
+        try:
+            await self._send_aiogram(text[:MAX_TEXT])
+            return True
+        except Exception as exc:  # a failed confirmation must not fail the answer
+            self._write_log(
+                {
+                    "ts": _now(),
+                    "category": "confirmation",
+                    "text": text,
+                    "delivered": False,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+            )
+            return False
 
 
 def _now() -> str:
@@ -145,6 +165,7 @@ def format_alert(
     session_id: str = "",
     reply: str = "",
     contact: str = "",
+    answer_url: str = "",
 ) -> str:
     labels = {
         "contact": "Message for you from a visitor",
@@ -153,6 +174,7 @@ def format_alert(
         "injection": "Injection or attack attempt",
         "abuse": "Abuse",
         "general": "Escalation",
+        "unanswered": "Question the assistant could not answer",
     }
     # A test must be unmistakable: a fake session or a message that says TEST
     # is labelled as one at the very top, on Telegram and in the email copy.
@@ -168,4 +190,8 @@ def format_alert(
         lines.append(f"Assistant replied: {reply.strip()[:400]}")
     if session_id:
         lines.append(f"Session: {session_id}")
+    if answer_url:
+        lines.append("")
+        lines.append(f"Answer here: {answer_url}")
+        lines.append("(Or reply to this message and I will send your answer to the visitor.)")
     return "\n".join(lines)

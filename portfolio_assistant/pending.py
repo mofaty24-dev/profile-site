@@ -1,9 +1,17 @@
 """Enquiries waiting on Mohamed's answer.
 
-When the assistant passes a visitor's message to Mohamed it stores the enquiry
-here, with the visitor's reply address and the question. That list is what the
-follow-up reminder reads: anything still open after REMINDER_AFTER_MINUTES is
-worth nudging Mohamed about, so a visitor is never left waiting silently.
+This is the server-side record behind the human-in-the-loop flow. When the
+assistant cannot answer a question it opens an enquiry here, keyed to the
+visitor's session id, and the visitor's chat polls for the answer. Nothing
+about the exchange lives in the browser, so a closed tab never destroys the
+answer: it is waiting for the visitor when they come back.
+
+An enquiry moves through three states:
+
+    open      Mohamed has been asked and has not answered yet
+    answered  his answer is stored and not shown to the visitor yet
+    delivered the visitor has seen it (kept so a returning visitor can see it
+              again on the same browser)
 
 Two backends, same as the session store:
 
@@ -23,18 +31,39 @@ ALERTS_LIST = "pa:alerts"
 ALERTS_KEEP = 300
 PENDING_TTL = 60 * 60 * 24 * 30  # a month is plenty to answer an enquiry
 
+OPEN = "open"
+ANSWERED = "answered"
+DELIVERED = "delivered"
+
 
 class PendingStore(Protocol):
     name: str
 
     async def add(self, enquiry: dict[str, Any]) -> dict[str, Any]: ...
     async def list(self) -> list[dict[str, Any]]: ...
+    async def get(self, enquiry_id: str) -> dict[str, Any] | None: ...
+    async def patch(self, enquiry_id: str, **fields: Any) -> dict[str, Any] | None: ...
     async def resolve(self, enquiry_id: str) -> bool: ...
     async def mark_nudged(self, enquiry_id: str) -> None: ...
 
 
 def _now() -> float:
     return time.time()
+
+
+def _new_enquiry(enquiry: dict[str, Any]) -> dict[str, Any]:
+    """Fill in the fields every enquiry carries, whatever the backend."""
+    item = dict(enquiry)
+    item.setdefault("id", uuid.uuid4().hex[:8])
+    item.setdefault("created_at", _now())
+    item.setdefault("nudged_at", None)
+    item.setdefault("status", OPEN)
+    item.setdefault("answer", "")
+    item.setdefault("answered_at", None)
+    item.setdefault("delivered_at", None)
+    item.setdefault("contact", "")
+    item.setdefault("alert_message_id", None)
+    return item
 
 
 class MemoryPending:
@@ -44,15 +73,25 @@ class MemoryPending:
         self._items: dict[str, dict[str, Any]] = {}
 
     async def add(self, enquiry: dict[str, Any]) -> dict[str, Any]:
-        item = dict(enquiry)
-        item.setdefault("id", uuid.uuid4().hex[:12])
-        item.setdefault("created_at", _now())
-        item.setdefault("nudged_at", None)
+        item = _new_enquiry(enquiry)
         self._items[item["id"]] = item
         return item
 
     async def list(self) -> list[dict[str, Any]]:
-        return sorted(self._items.values(), key=lambda i: i.get("created_at") or 0)
+        # copies: a caller that patches an item must not rewrite the record it
+        # is holding, or a "delivered" flag would appear before it is returned
+        return [dict(i) for i in sorted(self._items.values(), key=lambda i: i.get("created_at") or 0)]
+
+    async def get(self, enquiry_id: str) -> dict[str, Any] | None:
+        item = self._items.get(enquiry_id)
+        return dict(item) if item else None
+
+    async def patch(self, enquiry_id: str, **fields: Any) -> dict[str, Any] | None:
+        item = self._items.get(enquiry_id)
+        if item is None:
+            return None
+        item.update(fields)
+        return dict(item)
 
     async def resolve(self, enquiry_id: str) -> bool:
         return self._items.pop(enquiry_id, None) is not None
@@ -90,10 +129,7 @@ class RedisPending:
         return (items[0] or {}).get("result") if items else None
 
     async def add(self, enquiry: dict[str, Any]) -> dict[str, Any]:
-        item = dict(enquiry)
-        item.setdefault("id", uuid.uuid4().hex[:12])
-        item.setdefault("created_at", _now())
-        item.setdefault("nudged_at", None)
+        item = _new_enquiry(enquiry)
         await self._pipeline(
             [
                 ["HSET", PENDING_HASH, item["id"], json.dumps(item, ensure_ascii=False)],
@@ -112,7 +148,7 @@ class RedisPending:
                 continue
         return sorted(items, key=lambda i: i.get("created_at") or 0)
 
-    async def _get(self, enquiry_id: str) -> dict[str, Any] | None:
+    async def get(self, enquiry_id: str) -> dict[str, Any] | None:
         raw = await self._command("HGET", PENDING_HASH, enquiry_id)
         if not raw:
             return None
@@ -121,16 +157,25 @@ class RedisPending:
         except (TypeError, ValueError):
             return None
 
+    async def patch(self, enquiry_id: str, **fields: Any) -> dict[str, Any] | None:
+        item = await self.get(enquiry_id)
+        if item is None:
+            return None
+        item.update(fields)
+        await self._pipeline(
+            [
+                ["HSET", PENDING_HASH, enquiry_id, json.dumps(item, ensure_ascii=False)],
+                ["EXPIRE", PENDING_HASH, PENDING_TTL],
+            ]
+        )
+        return item
+
     async def resolve(self, enquiry_id: str) -> bool:
         removed = await self._command("HDEL", PENDING_HASH, enquiry_id)
         return bool(removed)
 
     async def mark_nudged(self, enquiry_id: str) -> None:
-        item = await self._get(enquiry_id)
-        if not item:
-            return
-        item["nudged_at"] = _now()
-        await self._command("HSET", PENDING_HASH, enquiry_id, json.dumps(item, ensure_ascii=False))
+        await self.patch(enquiry_id, nudged_at=_now())
 
 
 _PENDING: PendingStore | None = None
@@ -157,9 +202,17 @@ def get_pending_store() -> PendingStore:
 
 
 def configure_pending_store(store: PendingStore) -> None:
+    """Point the assistant at a specific store (used by tests).
+
+    The configured key has to match the current settings, otherwise the next
+    get_pending_store() call would treat this store as stale and rebuild it.
+    """
     global _PENDING, _PENDING_KEY
+    from .config import get_settings
+
+    settings = get_settings()
     _PENDING = store
-    _PENDING_KEY = None
+    _PENDING_KEY = (settings.upstash_redis_rest_url, settings.upstash_redis_rest_token)
 
 
 async def record_alert(alert: dict[str, Any]) -> None:
@@ -210,6 +263,7 @@ async def record_enquiry(
     question: str,
     summary: str = "",
     category: str = "general",
+    alert_message_id: Any = None,
 ) -> dict[str, Any] | None:
     """Store one enquiry that is waiting on Mohamed. Never raises."""
     try:
@@ -220,6 +274,7 @@ async def record_enquiry(
                 "question": (question or "").strip()[:1000],
                 "summary": (summary or "").strip()[:300],
                 "category": category,
+                "alert_message_id": alert_message_id,
             }
         )
     except Exception:  # a stored reminder must never break a visitor's reply
@@ -227,3 +282,63 @@ async def record_enquiry(
 
         logging.getLogger("portfolio_assistant").warning("could not record pending enquiry", exc_info=True)
         return None
+
+
+# --- queries the human-in-the-loop flow needs -------------------------------
+
+
+async def open_enquiry(session_id: str) -> dict[str, Any] | None:
+    """The newest enquiry for this session that Mohamed has not answered yet."""
+    try:
+        items = await get_pending_store().list()
+    except Exception:
+        return None
+    mine = [i for i in items if i.get("session_id") == session_id and i.get("status") == OPEN]
+    return mine[-1] if mine else None
+
+
+async def last_answer(session_id: str) -> dict[str, Any] | None:
+    """The newest answered enquiry for this session, delivered or not."""
+    try:
+        items = await get_pending_store().list()
+    except Exception:
+        return None
+    mine = [
+        i
+        for i in items
+        if i.get("session_id") == session_id
+        and i.get("status") in (ANSWERED, DELIVERED)
+        and (i.get("answer") or "").strip()
+    ]
+    return mine[-1] if mine else None
+
+
+async def list_open() -> list[dict[str, Any]]:
+    try:
+        items = await get_pending_store().list()
+    except Exception:
+        return []
+    return [i for i in items if i.get("status") == OPEN]
+
+
+async def set_answer(enquiry_id: str, answer: str) -> dict[str, Any] | None:
+    """Store Mohamed's answer. The visitor's next poll picks it up."""
+    return await get_pending_store().patch(
+        enquiry_id,
+        answer=(answer or "").strip()[:4000],
+        answered_at=_now(),
+        status=ANSWERED,
+    )
+
+
+async def set_contact(enquiry_id: str, contact: str) -> dict[str, Any] | None:
+    return await get_pending_store().patch(enquiry_id, contact=(contact or "").strip()[:200])
+
+
+async def mark_delivered(enquiry_id: str) -> None:
+    try:
+        await get_pending_store().patch(enquiry_id, status=DELIVERED, delivered_at=_now())
+    except Exception:
+        import logging
+
+        logging.getLogger("portfolio_assistant").warning("could not mark enquiry delivered", exc_info=True)
