@@ -186,6 +186,7 @@ class HandoffFlow(unittest.TestCase):
             client = TestClient(service_mod.create_app())
             response = client.post(
                 "/api/telegram",
+                headers={"x-telegram-bot-api-secret-token": "test-key"},
                 json={
                     "message": {
                         "chat": {"id": 2073733137},
@@ -203,9 +204,23 @@ class HandoffFlow(unittest.TestCase):
             self.assertEqual(body["status"], "answered")
             self.assertIn("Berlin", body["answer"])
 
+            # the endpoint refuses a call without the right secret
+            no_secret = client.post(
+                "/api/telegram",
+                json={"message": {"chat": {"id": 2073733137}, "text": "hijack"}},
+            )
+            self.assertEqual(no_secret.status_code, 401)
+            wrong_secret = client.post(
+                "/api/telegram",
+                headers={"x-telegram-bot-api-secret-token": "not-the-key"},
+                json={"message": {"chat": {"id": 2073733137}, "text": "hijack"}},
+            )
+            self.assertEqual(wrong_secret.status_code, 401)
+
             # a stranger messaging the bot cannot answer anything
             stranger = client.post(
                 "/api/telegram",
+                headers={"x-telegram-bot-api-secret-token": "test-key"},
                 json={"message": {"chat": {"id": 999}, "text": "hacked"}},
             )
             self.assertEqual(stranger.json().get("ignored"), "not the owner")

@@ -274,10 +274,16 @@ def create_app() -> FastAPI:
     # his chat is the answer, and this stores it for the waiting visitor.
     @app.post("/api/telegram")
     async def telegram_webhook(request: Request) -> dict[str, Any]:
-        if settings.telegram_webhook_secret:
-            sent = request.headers.get("x-telegram-bot-api-secret-token", "")
-            if not secrets.compare_digest(sent, settings.telegram_webhook_secret):
-                raise HTTPException(status_code=401, detail="Unauthorized")
+        # Fail closed. This endpoint can answer a visitor in Mohamed's name, so
+        # an unauthenticated call must never reach the matching logic. The
+        # secret is TELEGRAM_WEBHOOK_SECRET, or the reminder key already
+        # configured when no separate webhook secret is set.
+        secret = settings.telegram_webhook_secret or settings.reminder_key
+        if not secret:
+            raise HTTPException(status_code=503, detail="Webhook secret is not configured")
+        sent = request.headers.get("x-telegram-bot-api-secret-token", "")
+        if not secrets.compare_digest(sent, secret):
+            raise HTTPException(status_code=401, detail="Unauthorized")
         try:
             update = await request.json()
         except Exception:

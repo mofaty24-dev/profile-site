@@ -70,6 +70,13 @@ Telegram replies need the webhook registered once, after deploying:
       -d "secret_token=$TELEGRAM_WEBHOOK_SECRET" \
       -d "allowed_updates=[\"message\"]"
 
+`secret_token` is required: the handler fails closed, refusing every call when
+no secret is configured, and comparing the `X-Telegram-Bot-Api-Secret-Token`
+header against `TELEGRAM_WEBHOOK_SECRET`. With no separate webhook secret set it
+falls back to `REMINDER_KEY`, which is already configured, so the webhook can be
+registered without adding an environment variable. Registering a webhook makes
+Telegram drop any updates still queued for getUpdates.
+
 Without the webhook the operator link in the alert still works, so the flow
 never depends on it. Only messages from `TELEGRAM_CHAT_ID` are accepted.
 
