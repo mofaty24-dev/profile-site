@@ -347,14 +347,17 @@ def create_app() -> FastAPI:
     @app.get("/api/reminders")
     async def list_reminders(request: Request) -> dict[str, Any]:
         _check_reminder_key(request)
+        # Only questions Mohamed has not answered yet are reminders. The local
+        # list is called rows, not pending: a local named pending would shadow
+        # the pending module for the whole function and blow up the line above.
         items = [i for i in await get_pending_store().list() if i.get("status") == pending.OPEN]
         now = time.time()
         after = max(1, settings.reminder_after_minutes) * 60
-        pending = []
+        rows = []
         for item in items:
             created = float(item.get("created_at") or now)
             age = int((now - created) // 60)
-            pending.append(
+            rows.append(
                 {
                     "id": item.get("id"),
                     "contact": item.get("contact"),
@@ -368,10 +371,10 @@ def create_app() -> FastAPI:
                 }
             )
         return {
-            "count": len(pending),
-            "overdue": sum(1 for item in pending if item["overdue"]),
+            "count": len(rows),
+            "overdue": sum(1 for item in rows if item["overdue"]),
             "reminder_after_minutes": settings.reminder_after_minutes,
-            "pending": pending,
+            "pending": rows,
         }
 
     @app.get("/api/alerts")

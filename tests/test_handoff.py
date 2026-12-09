@@ -146,6 +146,31 @@ class HandoffFlow(unittest.TestCase):
         reply, _ = self.ask("اشتغل مع عملاء في ألمانيا قبل كده؟")
         self.assertIn("سألت محمد", reply)
 
+    def test_reminders_endpoint_lists_a_waiting_question(self):
+        """Regression: a local variable named pending shadowed the module and
+        made GET /api/reminders a 500 as soon as one enquiry existed."""
+        from fastapi.testclient import TestClient
+
+        import service as service_mod
+
+        self.ask("Has he worked with clients in Germany before?")
+        with mock.patch.object(service_mod, "get_settings", return_value=self.settings), \
+             mock.patch.object(service_mod, "Notifier", FakeNotifier), \
+             mock.patch.object(service_mod.pending, "get_pending_store", return_value=self.pending_store):
+            client = TestClient(service_mod.create_app())
+            self.assertEqual(client.get("/api/reminders").status_code, 401)
+            response = client.get("/api/reminders", headers={"x-reminder-key": "test-key"})
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            self.assertEqual(body["count"], 1)
+            self.assertEqual(body["pending"][0]["session_id"], "test-visitor")
+
+            # once Mohamed answers it, it is no longer a reminder
+            item = asyncio.run(pending.open_enquiry("test-visitor"))
+            asyncio.run(pending.set_answer(item["id"], "Yes, two projects in Berlin."))
+            after = client.get("/api/reminders", headers={"x-reminder-key": "test-key"}).json()
+            self.assertEqual(after["count"], 0)
+
     def test_telegram_reply_becomes_the_answer(self):
         from fastapi.testclient import TestClient
 
