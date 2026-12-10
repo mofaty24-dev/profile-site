@@ -26,10 +26,11 @@ async def escalate(
 ) -> dict[str, Any]:
     """Send this question to Mohamed and open the human-in-the-loop handoff.
 
-    One call does both, so the visitor is never told "he will answer you"
-    without a stored question to answer. The result is written to
-    context["handoff"] for the caller: the reply the visitor sees is the
-    canonical waiting message, not whatever the model improvises.
+    The enquiry is opened first and the alert names it, so every alert about a
+    question he can answer carries the enquiry he is answering: a reply to it
+    always lands on a stored question. If the alert cannot be sent, the enquiry
+    is closed again, because a question he never heard about is not waiting on
+    him and must not sit in his list.
     """
     from . import handoff, pending
     from .config import get_settings
@@ -38,8 +39,27 @@ async def escalate(
     message = context.get("message", "")
     session_id = context.get("session_id", "")
     contact = (visitor_contact or "").strip() or handoff.find_contact(message)
-    answer_url = handoff.public_answer_url(settings) if kind in ANSWER_CATEGORIES else ""
+    answerable = kind in ANSWER_CATEGORIES
+    answer_url = handoff.public_answer_url(settings) if answerable else ""
 
+    item = await pending.open_enquiry(session_id) if answerable else None
+    created = False
+    if item is not None:
+        # A second question from a visitor who already has one waiting joins
+        # that enquiry, so one answer still reaches them and this alert still
+        # names a question he can answer.
+        item = await pending.add_question(item["id"], message) or item
+    elif answerable:
+        item = await handoff.start(
+            session_id=session_id,
+            question=message,
+            summary=summary,
+            category=kind,
+            contact=contact,
+        )
+        created = bool(item)
+
+    enquiry_id = (item or {}).get("id", "")
     alert = format_alert(
         kind=kind,
         visitor_message=message,
@@ -47,25 +67,20 @@ async def escalate(
         session_id=session_id,
         contact=contact,
         answer_url=answer_url,
+        ref=enquiry_id,
     )
-    record = await notifier.send(alert, category=kind, meta={"session_id": session_id})
+    record = await notifier.send(
+        alert, category=kind, meta={"session_id": session_id, "id": enquiry_id}
+    )
     delivered = bool(record.get("delivered")) or record.get("error") == "duplicate"
 
-    item = None
-    if delivered and kind in ANSWER_CATEGORIES:
-        # One open question per visitor: a repeat alert must not stack a second
-        # enquiry on the same conversation.
-        item = await pending.open_enquiry(session_id)
-        item = item or await handoff.start(
-            session_id=session_id,
-            question=message,
-            summary=summary,
-            category=kind,
-            contact=contact,
-            alert_message_id=record.get("message_id"),
-        )
-        if item:
-            context["handoff"] = item
+    if delivered and item:
+        item = await pending.add_alert_message(enquiry_id, record.get("message_id")) or item
+        context["handoff"] = item
+    elif item and created:
+        # Nobody was told: do not leave an open question he cannot see.
+        await pending.close(enquiry_id, reason="alert not delivered")
+        item = None
     return {"delivered": delivered, "item": item, "record": record}
 
 

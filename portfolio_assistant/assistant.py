@@ -274,12 +274,15 @@ async def _talk(
 
     # Safety net 2: a reply that admits it does not know, with nobody asked.
     if not context.get("handoff") and handoff.looks_unsure(reply) and not verdict.escalated:
-        await escalate(
+        result = await escalate(
             notifier,
             context,
             "unanswered",
             "the assistant said it did not have the answer, so the question was passed on",
         )
+        if not result["delivered"]:
+            # Nobody was told, so the visitor must not be left thinking they were.
+            reply = f"{reply}\n\n{handoff.not_sent_reply(text)}"
 
     if context.get("handoff"):
         # Whatever the model wrote, the visitor gets the one message that says

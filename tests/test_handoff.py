@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import os
 import sys
 import unittest
@@ -228,6 +229,97 @@ class HandoffFlow(unittest.TestCase):
             # the operator page needs the key
             self.assertEqual(client.get("/api/operator", params={"key": "nope"}).status_code, 401)
             self.assertEqual(client.get("/api/operator", params={"key": "test-key"}).status_code, 200)
+
+    # --- every alert has a question behind it -----------------------------
+
+    def test_the_alert_names_the_enquiry_it_belongs_to(self):
+        self.ask("Has he worked with clients in Germany before?")
+        item = asyncio.run(pending.open_enquiry("test-visitor"))
+        self.assertIsNotNone(item)
+        alert = FakeNotifier.last["text"]
+        self.assertIn(f"Ref: #{item['id']}", alert)
+        # the alert message id is stored on the enquiry, so a reply finds it
+        stored = asyncio.run(pending.get_pending_store().get(item["id"]))
+        self.assertEqual(stored["alert_message_ids"], [FakeNotifier.last["message_id"]])
+
+    def test_a_second_question_joins_the_open_enquiry_and_is_answerable(self):
+        self.ask("Has he worked with clients in Germany before?")
+        first = asyncio.run(pending.open_enquiry("test-visitor"))
+        first_alert = FakeNotifier.last["message_id"]
+
+        reply, state = self.ask("and would each answer take a day?")
+        self.assertEqual(reply, handoff.WAITING_EN)
+        # still one enquiry for the conversation, now holding both questions
+        open_items = asyncio.run(pending.list_open())
+        self.assertEqual(len(open_items), 1)
+        item = open_items[0]
+        self.assertEqual(item["id"], first["id"])
+        self.assertIn("and would each answer take a day?", item["extra_questions"])
+        # both alerts point at that one enquiry
+        second_alert = FakeNotifier.last["message_id"]
+        self.assertIn(first_alert, item["alert_message_ids"])
+        self.assertIn(second_alert, item["alert_message_ids"])
+
+        # a reply to either alert answers it
+        from fastapi.testclient import TestClient
+
+        import service as service_mod
+
+        with mock.patch.object(service_mod, "get_settings", return_value=self.settings), \
+             mock.patch.object(service_mod, "Notifier", FakeNotifier), \
+             mock.patch.object(service_mod.pending, "get_pending_store", return_value=self.pending_store):
+            client = TestClient(service_mod.create_app())
+            response = client.post(
+                "/api/telegram",
+                headers={"x-telegram-bot-api-secret-token": "test-key"},
+                json={
+                    "message": {
+                        "chat": {"id": 2073733137},
+                        "text": "Usually the same day.",
+                        "reply_to_message": {"message_id": second_alert},
+                    }
+                },
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json().get("answered"), first["id"])
+
+    def test_an_alert_that_never_arrives_leaves_no_question_open(self):
+        class FailingNotifier(FakeNotifier):
+            async def send(self, text, category="general", meta=None):
+                record = {
+                    "delivered": False,
+                    "error": "TelegramNetworkError",
+                    "text": text,
+                    "category": category,
+                }
+                self.records.append(record)
+                return record
+
+        with mock.patch.object(assistant_mod, "Notifier", FailingNotifier):
+            reply, state = self.ask("Has he worked with clients in Germany before?")
+        self.assertIsNone(asyncio.run(pending.open_enquiry("test-visitor")))
+        self.assertEqual(asyncio.run(pending.list_open()), [])
+        self.assertNotIn("waiting for his reply", reply)
+        self.assertIn("mofaty24@gmail.com", reply)
+
+    def test_a_record_written_before_the_flow_is_closed_not_open(self):
+        legacy = {
+            "session_id": "s-legacy",
+            "contact": "01015471583",
+            "question": "Whatsapp via these number 01015471583",
+            "created_at": 1796826040.0,
+            "nudged_at": None,
+            "id": "4f7c6982cd2e",
+        }
+        store = pending.RedisPending("https://example.invalid", "token")
+        with mock.patch.object(store, "_command", new=mock.AsyncMock(return_value=[json.dumps(legacy)])):
+            pending.configure_pending_store(store)
+            items = asyncio.run(pending.get_pending_store().list())
+            self.assertEqual(items[0]["status"], pending.CLOSED)
+            self.assertEqual(items[0]["alert_message_ids"], [])
+            self.assertEqual(asyncio.run(pending.list_open()), [])
+            self.assertIsNone(asyncio.run(pending.last_answer("s-legacy")))
+
 
 
 if __name__ == "__main__":

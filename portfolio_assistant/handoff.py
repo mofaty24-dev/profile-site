@@ -65,6 +65,16 @@ ANSWER_HEAD_AR = "محمد رد عليك:"
 NOT_UNDERSTOOD_EN = "I did not catch a contact there. Send your email address or your phone number and I will pass it to Mohamed."
 NOT_UNDERSTOOD_AR = "مش لاقي بيانات تواصل في الرسالة. ابعت إيميلك أو رقم تليفونك وأنا أوصلهم لمحمد."
 
+# The alert to Mohamed did not go through: say so, and give the visitor the one
+# route that works without him. Never let the chat imply it was passed on.
+NOT_SENT_EN = (
+    "I couldn't send your message through just now, so please email Mohamed directly at "
+    "mofaty24@gmail.com. He answers those himself."
+)
+NOT_SENT_AR = (
+    "مش قادر أوصل رسالتك دلوقتي، فابعت لمحمد على mofaty24@gmail.com وهو هيرد عليك بنفسه."
+)
+
 
 # A reply that admits the assistant does not know something. Used as a safety
 # net: if the model says this without asking Mohamed, the question still goes
@@ -115,6 +125,10 @@ def contact_saved_reply(visitor_text: str, contact: str) -> str:
 
 def not_understood_reply(visitor_text: str) -> str:
     return NOT_UNDERSTOOD_AR if is_arabic(visitor_text) else NOT_UNDERSTOOD_EN
+
+
+def not_sent_reply(visitor_text: str) -> str:
+    return NOT_SENT_AR if is_arabic(visitor_text) else NOT_SENT_EN
 
 
 def answer_reply(visitor_text: str, answer: str) -> str:

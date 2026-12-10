@@ -34,6 +34,38 @@ PENDING_TTL = 60 * 60 * 24 * 30  # a month is plenty to answer an enquiry
 OPEN = "open"
 ANSWERED = "answered"
 DELIVERED = "delivered"
+# Records written before the enquiry flow existed (the older contact-capture
+# leads) carry no status. They are closed: Mohamed followed those up himself,
+# there was never an answer to deliver, and they must not show up as a question
+# waiting on him or get a nudge.
+CLOSED = "closed"
+
+_FIELD_DEFAULTS: dict[str, Any] = {
+    "nudged_at": None,
+    "answer": "",
+    "answered_at": None,
+    "delivered_at": None,
+    "contact": "",
+    "alert_message_id": None,
+    "alert_message_ids": [],
+    "extra_questions": [],
+}
+
+
+def _normalise(item: dict[str, Any]) -> dict[str, Any]:
+    """Give a stored record every field the current flow relies on.
+
+    The status is the one field whose meaning changes if it is missing: an
+    enquiry without one was written before this flow existed, so it is CLOSED,
+    not OPEN. The rest are plain defaults.
+    """
+    out = dict(item)
+    for key, value in _FIELD_DEFAULTS.items():
+        out.setdefault(key, list(value) if isinstance(value, list) else value)
+    if not out.get("status"):
+        out["status"] = CLOSED
+        out.setdefault("closed_reason", "pre-enquiry record")
+    return out
 
 
 class PendingStore(Protocol):
@@ -63,6 +95,8 @@ def _new_enquiry(enquiry: dict[str, Any]) -> dict[str, Any]:
     item.setdefault("delivered_at", None)
     item.setdefault("contact", "")
     item.setdefault("alert_message_id", None)
+    item.setdefault("alert_message_ids", [])
+    item.setdefault("extra_questions", [])
     return item
 
 
@@ -80,11 +114,14 @@ class MemoryPending:
     async def list(self) -> list[dict[str, Any]]:
         # copies: a caller that patches an item must not rewrite the record it
         # is holding, or a "delivered" flag would appear before it is returned
-        return [dict(i) for i in sorted(self._items.values(), key=lambda i: i.get("created_at") or 0)]
+        return [
+            _normalise(dict(i))
+            for i in sorted(self._items.values(), key=lambda i: i.get("created_at") or 0)
+        ]
 
     async def get(self, enquiry_id: str) -> dict[str, Any] | None:
         item = self._items.get(enquiry_id)
-        return dict(item) if item else None
+        return _normalise(dict(item)) if item else None
 
     async def patch(self, enquiry_id: str, **fields: Any) -> dict[str, Any] | None:
         item = self._items.get(enquiry_id)
@@ -143,7 +180,7 @@ class RedisPending:
         items: list[dict[str, Any]] = []
         for entry in raw:
             try:
-                items.append(json.loads(entry))
+                items.append(_normalise(json.loads(entry)))
             except (TypeError, ValueError):
                 continue
         return sorted(items, key=lambda i: i.get("created_at") or 0)
@@ -153,7 +190,7 @@ class RedisPending:
         if not raw:
             return None
         try:
-            return json.loads(raw)
+            return _normalise(json.loads(raw))
         except (TypeError, ValueError):
             return None
 
@@ -333,6 +370,51 @@ async def set_answer(enquiry_id: str, answer: str) -> dict[str, Any] | None:
 
 async def set_contact(enquiry_id: str, contact: str) -> dict[str, Any] | None:
     return await get_pending_store().patch(enquiry_id, contact=(contact or "").strip()[:200])
+
+
+async def add_question(enquiry_id: str, question: str) -> dict[str, Any] | None:
+    """Keep a second question from the same visitor on the same enquiry.
+
+    One open enquiry per conversation keeps the answer path simple, and the
+    second alert still names an enquiry he can answer instead of standing alone.
+    """
+    item = await get_pending_store().get(enquiry_id)
+    if item is None:
+        return None
+    text = (question or "").strip()[:1000]
+    if not text or text == (item.get("question") or ""):
+        return item
+    questions = list(item.get("extra_questions") or [])
+    if text in questions:
+        return item
+    questions.append(text)
+    return await get_pending_store().patch(enquiry_id, extra_questions=questions[-10:])
+
+
+async def add_alert_message(enquiry_id: str, message_id: Any) -> dict[str, Any] | None:
+    """Remember every alert sent for one enquiry, so a reply to any of them
+    resolves to it rather than to whichever question happens to be open."""
+    item = await get_pending_store().get(enquiry_id)
+    if item is None:
+        return None
+    ids = list(item.get("alert_message_ids") or [])
+    for candidate in (item.get("alert_message_id"), message_id):
+        if candidate not in (None, "") and candidate not in ids:
+            ids.append(candidate)
+    fields: dict[str, Any] = {"alert_message_ids": ids}
+    if message_id not in (None, ""):
+        fields["alert_message_id"] = message_id
+    return await get_pending_store().patch(enquiry_id, **fields)
+
+
+async def close(enquiry_id: str, reason: str = "") -> dict[str, Any] | None:
+    """Close an enquiry that is no longer waiting on Mohamed."""
+    return await get_pending_store().patch(
+        enquiry_id,
+        status=CLOSED,
+        closed_at=_now(),
+        closed_reason=(reason or "")[:200],
+    )
 
 
 async def mark_delivered(enquiry_id: str) -> None:

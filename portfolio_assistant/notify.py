@@ -166,6 +166,7 @@ def format_alert(
     reply: str = "",
     contact: str = "",
     answer_url: str = "",
+    ref: str = "",
 ) -> str:
     labels = {
         "contact": "Message for you from a visitor",
@@ -190,6 +191,8 @@ def format_alert(
         lines.append(f"Assistant replied: {reply.strip()[:400]}")
     if session_id:
         lines.append(f"Session: {session_id}")
+    if ref:
+        lines.append(f"Ref: #{ref}")
     if answer_url:
         lines.append("")
         lines.append(f"Answer here: {answer_url}")

@@ -137,10 +137,18 @@ def render_operator_page(items: list[dict[str, Any]], nudge_minutes: int) -> str
         contact = html.escape(item.get("contact") or "not given")
         question = html.escape(item.get("question") or "")
         summary = html.escape(item.get("summary") or "")
+        # A visitor who asked again while waiting: show every question he is
+        # answering here, not just the first one.
+        follow_ups = "".join(
+            f'<p class="q">{html.escape(str(more))}</p>'
+            for more in (item.get("extra_questions") or [])
+            if str(more).strip()
+        )
         cards.append(
             f'<div class="card" data-id="{html.escape(str(item.get("id") or ""))}">'
             f'<p class="meta">#{html.escape(str(item.get("id") or ""))} - waiting {age} min - contact: {contact}</p>'
             f'<p class="q">{question}</p>'
+            f"{follow_ups}"
             + (f'<p class="meta">{summary}</p>' if summary else "")
             + '<textarea placeholder="Type your answer. It goes to the visitor exactly as written."></textarea>'
             '<button type="button" data-send>Send answer</button><p class="ok"></p>'
@@ -306,7 +314,17 @@ def create_app() -> FastAPI:
         target = None
         replied_to = (message.get("reply_to_message") or {}).get("message_id")
         if replied_to:
-            target = next((i for i in items if i.get("alert_message_id") == replied_to), None)
+            # Any alert sent for an enquiry resolves to it: a second question
+            # joins the same enquiry, so both alerts point at the same record.
+            target = next(
+                (
+                    i
+                    for i in items
+                    if i.get("alert_message_id") == replied_to
+                    or replied_to in (i.get("alert_message_ids") or [])
+                ),
+                None,
+            )
         if target is None:
             match = re.match(r"^#([0-9a-f]{6,10})\b[\s:,-]*(.*)$", text, re.DOTALL)
             if match:

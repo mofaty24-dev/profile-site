@@ -40,7 +40,11 @@ the visitor through the same chat.
 1. The model calls `ask_mohamed` (or the guardrail does it for a job, pricing,
    sensitive or unanswered question). The question is stored on the server,
    keyed to the visitor's session id, and sent to Mohamed's Telegram with a
-   one-tap answer link.
+   one-tap answer link. The question is stored first and the alert carries its
+   `Ref: #id`, so every alert he can answer names the question it belongs to.
+   If the alert cannot be sent, the stored question is closed again rather than
+   left waiting on him. A second question from a visitor who already has one
+   waiting joins the same enquiry, and a reply to either alert answers it.
 2. The visitor sees: "I don't have that detail, so I've asked Mohamed and I'm
    waiting for his reply. If you would rather not wait, leave your email or
    WhatsApp number here and he will continue with you there instead."
